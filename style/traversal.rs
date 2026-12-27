@@ -382,7 +382,7 @@ pub fn recalc_style_at<E, D, F>(
                 || !matches!(&restyle_kind, RestyleKind::CascadeOnly)
                 || flags.for_animation_only()
                 || element.may_have_animations()
-                || !data.styles.pseudos.is_empty()
+                || data.styles.primary().pseudo().is_some()
                 || !element.matches_user_and_content_rules()
             {
                 return None;
@@ -393,6 +393,22 @@ pub fn recalc_style_at<E, D, F>(
                 .styles
                 .primary()
                 .forward_variables(parent_data.styles.primary.as_ref()?, &context.shared.guards)?;
+            // Generated boxes inherit from the originating element. Stage all
+            // replacements before publishing any, so a dependent pseudo can
+            // still trigger a full cascade against the original styles.
+            let mut pseudos = crate::data::EagerPseudoStyles::default();
+            if let Some(styles) = data.styles.pseudos.as_optional_array() {
+                for (index, style) in styles.iter().enumerate() {
+                    let Some(style) = style else { continue };
+                    let pseudo = PseudoElement::from_eager_index(index);
+                    if !matches!(pseudo, PseudoElement::Before | PseudoElement::After) {
+                        return None;
+                    }
+                    let updated = style.forward_variables(&values, &context.shared.guards)?;
+                    pseudos.set(&pseudo, servo_arc::Arc::new(updated));
+                }
+            }
+            data.styles.pseudos = pseudos;
             data.styles.primary = Some(servo_arc::Arc::new(values));
             data.set_traversed_without_styling();
             let queries = if data.styles.primary().get_container_name().is_none() {

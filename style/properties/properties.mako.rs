@@ -1693,7 +1693,7 @@ impl ComputedValues {
     #[cfg(feature = "servo")]
     pub(crate) fn forward_variables(&self, parent: &Self, guards: &crate::shared_lock::StylesheetGuards) -> Option<Self> {
         use crate::substitution::{SubstitutionArgument, SubstitutionFunction};
-        if self.visited_style.is_some() || self.pseudo.is_some() {
+        if self.visited_style.is_some() {
             return None;
         }
         let inherited = &parent.custom_properties.inherited;
