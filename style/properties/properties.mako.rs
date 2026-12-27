@@ -1692,11 +1692,23 @@ impl ComputedValues {
     /// deliberately go through the full cascade.
     #[cfg(feature = "servo")]
     pub(crate) fn forward_variables(&self, parent: &Self, guards: &crate::shared_lock::StylesheetGuards) -> Option<Self> {
+        let inherited = &parent.custom_properties.inherited;
+        self.visit_variable_reads(guards, |name| {
+            self.custom_properties.inherited.get(name) == inherited.get(name)
+        })?;
+        let mut result = self.clone();
+        result.inner.custom_properties.inherited = inherited.clone();
+        Some(result)
+    }
+
+    /// Reject any local custom declaration or untracked substitution.
+    #[cfg(feature = "servo")]
+    pub(crate) fn visit_variable_reads(&self, guards: &crate::shared_lock::StylesheetGuards,
+        mut accept: impl FnMut(&crate::Atom) -> bool) -> Option<()> {
         use crate::substitution::{SubstitutionArgument, SubstitutionFunction};
         if self.visited_style.is_some() {
             return None;
         }
-        let inherited = &parent.custom_properties.inherited;
         for node in self.rules.as_ref()?.self_and_ancestors() {
             if node.cascade_level().is_animation() {
                 return None;
@@ -1710,7 +1722,7 @@ impl ComputedValues {
                             let SubstitutionFunction::Var(var) = &reference.function else { return None };
                             let SubstitutionArgument::Parsed(name) = &var.name else { return None };
                             if var.fallback.as_ref().is_some_and(|v| !v.references.refs.is_empty()) ||
-                                self.custom_properties.inherited.get(&name.0) != inherited.get(&name.0) {
+                                !accept(&name.0) {
                                 return None;
                             }
                         }
@@ -1719,9 +1731,7 @@ impl ComputedValues {
                 }
             }
         }
-        let mut result = self.clone();
-        result.inner.custom_properties.inherited = inherited.clone();
-        Some(result)
+        Some(())
     }
 
     /// Gets a reference to the custom properties map (if one exists).

@@ -307,6 +307,11 @@ pub struct ElementData {
     /// The styles for the element and its pseudo-elements.
     pub styles: ElementStyles,
 
+    /// Names read below a branch whose descendants share its inherited map.
+    /// While present, CSSOM must consult this ancestor for inherited variables.
+    #[cfg(feature = "servo")]
+    pub deferred_variables: Option<Box<Vec<crate::Atom>>>,
+
     /// The restyle damage, indicating what kind of layout changes are required
     /// afte restyling.
     pub damage: RestyleDamage,
@@ -393,7 +398,10 @@ impl<'a> DerefMut for ElementDataMut<'a> {
 }
 
 // There's one of these per rendered elements so it better be small.
+#[cfg(feature = "gecko")]
 size_of_test!(ElementData, 24);
+#[cfg(feature = "servo")]
+size_of_test!(ElementData, 32);
 
 /// The kind of restyle that a single element should do.
 #[derive(Debug)]

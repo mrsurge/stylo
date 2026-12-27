@@ -368,6 +368,8 @@ pub fn recalc_style_at<E, D, F>(
         data
     );
 
+    #[cfg(feature = "servo")]
+    let mut deferred = data.deferred_variables.take();
     let mut child_restyle_hint = RestyleHint::empty();
 
     // Compute style for this element if necessary.
@@ -406,6 +408,22 @@ pub fn recalc_style_at<E, D, F>(
                     }
                     let updated = style.forward_variables(&values, &context.shared.guards)?;
                     pseudos.set(&pseudo, servo_arc::Arc::new(updated));
+                }
+            }
+            if !element.has_dirty_descendants() && element.variable_branch_candidate() {
+                let reads = deferred.take().or_else(|| {
+                    let mut names = Vec::new();
+                    collect_reads(element, &context.shared.guards, &mut names, 0)?;
+                    Some(Box::new(names))
+                });
+                if let Some(names) = reads {
+                    let old = &data.styles.primary().custom_properties().inherited;
+                    let new = &values.custom_properties().inherited;
+                    if names.iter().all(|name| old.get(name) == new.get(name)) {
+                        data.deferred_variables = Some(names);
+                    } else {
+                        deferred = Some(names);
+                    }
                 }
             }
             data.styles.pseudos = pseudos;
@@ -472,6 +490,14 @@ pub fn recalc_style_at<E, D, F>(
 
     // Integrate the child cascade requirement into the propagated hint.
     propagated_hint |= child_restyle_hint;
+    #[cfg(feature = "servo")]
+    if data.deferred_variables.is_some() {
+        propagated_hint = RestyleHint::empty();
+    } else if deferred.is_some() {
+        // A dirty branch or newly relevant value needs fresh parent maps
+        // before any descendant's selector matching or cascade.
+        propagated_hint |= RestyleHint::restyle_subtree();
+    }
 
     let has_dirty_descendants_for_this_restyle = if flags.for_animation_only() {
         element.has_animation_only_dirty_descendants()
@@ -512,6 +538,38 @@ pub fn recalc_style_at<E, D, F>(
     }
 
     clear_state_after_traversing(element, data, flags);
+}
+
+// Scan once per clean branch. Stop on any local override, implicit
+// dependency, animation, or different inheritance chain.
+#[cfg(feature = "servo")]
+fn collect_reads<E: TElement>(
+    root: E, guards: &crate::shared_lock::StylesheetGuards,
+    names: &mut Vec<crate::Atom>, depth: usize,
+) -> Option<()> {
+    if depth >= 48 { return None; }
+    for node in root.traversal_children() {
+        let Some(child) = node.as_element() else { continue };
+        if child.inheritance_parent() != Some(root) || child.may_have_animations()
+            || child.has_dirty_descendants() || child.has_snapshot()
+            || !child.matches_user_and_content_rules() {
+            return None;
+        }
+        let data = child.borrow_data()?;
+        if !data.hint.is_empty() || data.deferred_variables.is_some() { return None; }
+        let primary = data.styles.primary.as_ref()?;
+        for style in std::iter::once(primary).chain(data.styles.pseudos.as_array().iter().flatten()) {
+            if style.flags.contains(crate::computed_value_flags::ComputedValueFlags::DEPENDS_ON_CONTAINER_STYLE_QUERY) {
+                return None;
+            }
+            style.visit_variable_reads(guards, |name| {
+                if !names.contains(name) { names.push(name.clone()); }
+                names.len() <= 64
+            })?;
+        }
+        collect_reads(child, guards, names, depth + 1)?;
+    }
+    Some(())
 }
 
 fn clear_state_after_traversing<E>(element: E, data: &mut ElementData, flags: TraversalFlags)
