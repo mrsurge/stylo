@@ -24,6 +24,9 @@ bitflags! {
         /// Do a selector match of the element's descendants.
         const RESTYLE_DESCENDANTS = 1 << 3;
 
+        /// Only the inherited custom property map changed on the parent.
+        const RECASCADE_CUSTOM = 1 << 15;
+
         /// Recascade the current element.
         const RECASCADE_SELF = 1 << 4;
 

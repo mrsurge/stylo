@@ -432,7 +432,7 @@ fn needs_to_match_self(hint: RestyleHint, style: &ComputedValues) -> bool {
 }
 
 fn needs_to_recascade_self(hint: RestyleHint, style: &ComputedValues) -> bool {
-    if hint.intersects(RestyleHint::RECASCADE_SELF) {
+    if hint.intersects(RestyleHint::RECASCADE_SELF | RestyleHint::RECASCADE_CUSTOM) {
         return true;
     }
     if hint.intersects(RestyleHint::RECASCADE_SELF_IF_INHERIT_RESET_STYLE)

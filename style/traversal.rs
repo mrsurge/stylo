@@ -372,7 +372,40 @@ pub fn recalc_style_at<E, D, F>(
 
     // Compute style for this element if necessary.
     if let Some(restyle_kind) = restyle_kind {
-        child_restyle_hint = compute_style(context, element, data, restyle_kind);
+        #[cfg(feature = "servo")]
+        let forwarded = (|| {
+            let allowed = RestyleHint::RECASCADE_CUSTOM
+                | RestyleHint::RESTYLE_IF_AFFECTED_BY_STYLE_QUERIES
+                | RestyleHint::RESTYLE_IF_AFFECTED_BY_NAMED_STYLE_CONTAINER;
+            if !data.hint.contains(RestyleHint::RECASCADE_CUSTOM)
+                || !allowed.contains(data.hint)
+                || !matches!(&restyle_kind, RestyleKind::CascadeOnly)
+                || flags.for_animation_only()
+                || element.may_have_animations()
+                || !data.styles.pseudos.is_empty()
+                || !element.matches_user_and_content_rules()
+            {
+                return None;
+            }
+            let parent = element.inheritance_parent()?;
+            let parent_data = parent.borrow_data()?;
+            let values = data
+                .styles
+                .primary()
+                .forward_variables(parent_data.styles.primary.as_ref()?, &context.shared.guards)?;
+            data.styles.primary = Some(servo_arc::Arc::new(values));
+            data.set_traversed_without_styling();
+            let queries = if data.styles.primary().get_container_name().is_none() {
+                RestyleHint::RESTYLE_IF_AFFECTED_BY_STYLE_QUERIES
+            } else {
+                RestyleHint::RESTYLE_IF_AFFECTED_BY_NAMED_STYLE_CONTAINER
+            };
+            Some(data.hint | queries)
+        })();
+        #[cfg(not(feature = "servo"))]
+        let forwarded = None;
+        child_restyle_hint =
+            forwarded.unwrap_or_else(|| compute_style(context, element, data, restyle_kind));
 
         if !element.matches_user_and_content_rules() {
             // We must always cascade native anonymous subtrees, since they

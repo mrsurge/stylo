@@ -862,6 +862,13 @@ trait PrivateMatchMethods: TElement {
                     RestyleHint::RECASCADE_SELF_IF_INHERIT_RESET_STYLE
                 };
         } else {
+            #[cfg(feature = "servo")]
+            if custom_properties_changed
+                && !shared_context.traversal_flags.for_animation_only()
+                && old_values.only_inherited_variables_changed(new_values)
+            {
+                return children_hint | RestyleHint::RECASCADE_CUSTOM;
+            }
             // If inherited properties changed, we need to cascade our children.
             children_hint |= RestyleHint::RECASCADE_SELF;
         }

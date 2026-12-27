@@ -1673,6 +1673,57 @@ impl ComputedValues {
         self.visited_style().and_then(|s| s.rules.as_ref())
     }
 
+    /// A variable-only change can be forwarded through unaffected descendants.
+    #[cfg(feature = "servo")]
+    pub(crate) fn only_inherited_variables_changed(&self, other: &Self) -> bool {
+        self.custom_properties.inherited != other.custom_properties.inherited
+            && self.custom_properties.non_inherited == other.custom_properties.non_inherited
+            && self.effective_zoom == other.effective_zoom
+            && self.flags == other.flags
+            && self.writing_mode == other.writing_mode
+            && self.visited_style.is_none() && other.visited_style.is_none()
+            % for style_struct in data.active_style_structs():
+            && self.${style_struct.ident} == other.${style_struct.ident}
+            % endfor
+    }
+
+    /// Reuse longhands only when every possible dependency is unchanged.
+    /// Inspect even losing declarations. Aliases, overrides and dynamic names
+    /// deliberately go through the full cascade.
+    #[cfg(feature = "servo")]
+    pub(crate) fn forward_variables(&self, parent: &Self, guards: &crate::shared_lock::StylesheetGuards) -> Option<Self> {
+        use crate::substitution::{SubstitutionArgument, SubstitutionFunction};
+        if self.visited_style.is_some() || self.pseudo.is_some() {
+            return None;
+        }
+        let inherited = &parent.custom_properties.inherited;
+        for node in self.rules.as_ref()?.self_and_ancestors() {
+            if node.cascade_level().is_animation() {
+                return None;
+            }
+            let Some(source) = node.style_source() else { continue };
+            for (decl, _) in source.read(node.cascade_level().guard(guards)).declaration_importance_iter() {
+                match decl {
+                    PropertyDeclaration::Custom(_) => return None,
+                    PropertyDeclaration::WithVariables(decl) => {
+                        for reference in &decl.value.variable_value.references.refs {
+                            let SubstitutionFunction::Var(var) = &reference.function else { return None };
+                            let SubstitutionArgument::Parsed(name) = &var.name else { return None };
+                            if var.fallback.as_ref().is_some_and(|v| !v.references.refs.is_empty()) ||
+                                self.custom_properties.inherited.get(&name.0) != inherited.get(&name.0) {
+                                return None;
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        let mut result = self.clone();
+        result.inner.custom_properties.inherited = inherited.clone();
+        Some(result)
+    }
+
     /// Gets a reference to the custom properties map (if one exists).
     pub fn custom_properties(&self) -> &crate::custom_properties::ComputedCustomProperties {
         &self.custom_properties
